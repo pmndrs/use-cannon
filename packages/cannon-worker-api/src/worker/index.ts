@@ -16,12 +16,18 @@ declare const self: CannonWorkerGlobalScope
 
 const isHingeConstraint = (c: unknown): c is HingeConstraint => c instanceof HingeConstraint
 
+// Pre-allocated Vec3 temporaries for per-frame force/impulse operations
+const tempVec3A = new Vec3()
+const tempVec3B = new Vec3()
+
 function syncBodies() {
   state.bodiesNeedSyncing = true
-  state.bodies = state.world.bodies.reduce(
-    (bodies, body) => (body.uuid ? { ...bodies, [body.uuid]: body } : bodies),
-    {},
-  )
+  const bodies: { [uuid: string]: typeof state.bodies[string] } = {}
+  for (let i = 0; i < state.world.bodies.length; i++) {
+    const body = state.world.bodies[i]
+    if (body.uuid) bodies[body.uuid] = body
+  }
+  state.bodies = bodies
 }
 
 const broadphases = { NaiveBroadphase, SAPBroadphase }
@@ -145,19 +151,28 @@ self.onmessage = ({ data }: { data: CannonMessage }) => {
       }
       break
     case 'applyForce':
-      state.bodies[data.uuid].applyForce(new Vec3(...data.props[0]), new Vec3(...data.props[1]))
+      tempVec3A.set(data.props[0][0], data.props[0][1], data.props[0][2])
+      tempVec3B.set(data.props[1][0], data.props[1][1], data.props[1][2])
+      state.bodies[data.uuid].applyForce(tempVec3A, tempVec3B)
       break
     case 'applyImpulse':
-      state.bodies[data.uuid].applyImpulse(new Vec3(...data.props[0]), new Vec3(...data.props[1]))
+      tempVec3A.set(data.props[0][0], data.props[0][1], data.props[0][2])
+      tempVec3B.set(data.props[1][0], data.props[1][1], data.props[1][2])
+      state.bodies[data.uuid].applyImpulse(tempVec3A, tempVec3B)
       break
     case 'applyLocalForce':
-      state.bodies[data.uuid].applyLocalForce(new Vec3(...data.props[0]), new Vec3(...data.props[1]))
+      tempVec3A.set(data.props[0][0], data.props[0][1], data.props[0][2])
+      tempVec3B.set(data.props[1][0], data.props[1][1], data.props[1][2])
+      state.bodies[data.uuid].applyLocalForce(tempVec3A, tempVec3B)
       break
     case 'applyLocalImpulse':
-      state.bodies[data.uuid].applyLocalImpulse(new Vec3(...data.props[0]), new Vec3(...data.props[1]))
+      tempVec3A.set(data.props[0][0], data.props[0][1], data.props[0][2])
+      tempVec3B.set(data.props[1][0], data.props[1][1], data.props[1][2])
+      state.bodies[data.uuid].applyLocalImpulse(tempVec3A, tempVec3B)
       break
     case 'applyTorque':
-      state.bodies[data.uuid].applyTorque(new Vec3(...data.props[0]))
+      tempVec3A.set(data.props[0][0], data.props[0][1], data.props[0][2])
+      state.bodies[data.uuid].applyTorque(tempVec3A)
       break
     case 'addConstraint': {
       addConstraint(state, data)
