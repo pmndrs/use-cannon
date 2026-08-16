@@ -1,12 +1,47 @@
 import { Quaternion, Vec3 } from 'cannon-es'
 
-import type { CannonMessageMap, Observation, PropValue, WorkerFrameMessage } from '../../types'
+import type { CannonMessageMap, Observation, PropValue, Quad, Triplet, WorkerFrameMessage } from '../../types'
 import type { State } from '../state'
 import type { CannonWorkerGlobalScope } from '../types'
 
 declare const self: CannonWorkerGlobalScope
 
-const isQorV = (v: unknown): v is Quaternion | Vec3 => v instanceof Quaternion || v instanceof Vec3
+// Pre-allocated buffers reused across frames to reduce GC pressure.
+// After postMessage's synchronous structured clone completes, these are safe to reuse.
+const observations: Observation[] = []
+const bodyUuids: string[] = []
+
+// Pool of reusable arrays for Vec3/Quaternion serialization
+const tripletPool: Triplet[] = []
+const quadPool: Quad[] = []
+
+function serializeVec3(v: Vec3): Triplet {
+  const arr = tripletPool.pop() || ([0, 0, 0] as Triplet)
+  arr[0] = v.x
+  arr[1] = v.y
+  arr[2] = v.z
+  return arr
+}
+
+function serializeQuat(q: Quaternion): Quad {
+  const arr = quadPool.pop() || ([0, 0, 0, 0] as Quad)
+  arr[0] = q.x
+  arr[1] = q.y
+  arr[2] = q.z
+  arr[3] = q.w
+  return arr
+}
+
+function recycleObservations() {
+  for (let i = 0; i < observations.length; i++) {
+    const value = observations[i][1]
+    if (Array.isArray(value)) {
+      if (value.length === 4) quadPool.push(value as Quad)
+      else if (value.length === 3) tripletPool.push(value as Triplet)
+    }
+  }
+  observations.length = 0
+}
 
 export const step = (
   state: State,
@@ -28,7 +63,7 @@ export const step = (
     quaternions[4 * i + 3] = q.w
   }
 
-  const observations: Observation[] = []
+  recycleObservations()
 
   for (const id of Object.keys(state.subscriptions)) {
     const [uuid, type, target = 'bodies'] = state.subscriptions[id]
@@ -42,7 +77,12 @@ export const step = (
         : // @ts-expect-error TODO: Differentiate these "types"
           bodies[uuid][type]
 
-    const serializableValue: PropValue<typeof type> = isQorV(value) ? value.toArray() : value
+    const serializableValue: PropValue<typeof type> =
+      value instanceof Vec3
+        ? serializeVec3(value)
+        : value instanceof Quaternion
+        ? serializeQuat(value)
+        : value
 
     observations.push([
       Number(id),
@@ -61,10 +101,12 @@ export const step = (
   }
 
   if (state.bodiesNeedSyncing) {
-    message.bodies = state.world.bodies.reduce((bodies: string[], body) => {
-      if (body.uuid) bodies.push(body.uuid)
-      return bodies
-    }, [])
+    bodyUuids.length = 0
+    for (let i = 0; i < state.world.bodies.length; i++) {
+      const uuid = state.world.bodies[i].uuid
+      if (uuid) bodyUuids.push(uuid)
+    }
+    message.bodies = bodyUuids
     state.bodiesNeedSyncing = false
   }
 
